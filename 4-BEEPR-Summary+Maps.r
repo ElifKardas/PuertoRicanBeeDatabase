@@ -182,11 +182,6 @@ ggsave(
 ############################################################################################
 ############################################################################################
 
-############################################################
-# OCCURRENCE ACCESS (occAccess-style) BIAS ANALYSIS
-# For data paper publication
-############################################################
-
 # ========================
 # 1. PACKAGES
 # ========================
@@ -208,57 +203,225 @@ stopifnot(inherits(occ_with_sf_clean, "sf"))
 occ_with_sf_clean <- occ_with_sf_clean |> 
   filter(!st_is_empty(geometry))
 
-# ========================
-# 3. SPATIAL BIAS Correct hex density (NO distortion)
-# ========================
+# ------------------------------------------------------------
+# Spatial sampling effort using true spatial hexagons
+# Occurrence-record density used as a proxy for sampling effort
+# ------------------------------------------------------------
 
-############################################################
-# 3. SPATIAL BIAS (PROJECTED CORRECTLY)
-############################################################
+library(sf)
+library(dplyr)
+library(ggplot2)
+library(viridis)
 
-# Reproject to UTM zone 20N (meters)
-occ_utm <- st_transform(occ_with_sf_clean, 32620)
-pr_utm  <- st_transform(pr, 32620)
 
-# Extract coordinates in meters
-occ_coords <- occ_utm |>
-  mutate(
-    x = st_coordinates(geometry)[,1],
-    y = st_coordinates(geometry)[,2]
+# ------------------------------------------------------------
+# 1. Project data to UTM zone 20N
+# ------------------------------------------------------------
+
+occ_utm <- st_transform(
+  occ_with_sf_clean,
+  32620
+)
+
+pr_utm <- st_transform(
+  pr,
+  32620
+)
+
+
+# ------------------------------------------------------------
+# 2. Keep valid occurrence points
+# ------------------------------------------------------------
+
+occ_utm <- occ_utm |>
+  filter(
+    st_geometry_type(geometry) == "POINT"
+  ) |>
+  filter(
+    !st_is_empty(geometry)
+  ) |>
+  filter(
+    st_is_valid(geometry)
   )
+
+
+# ------------------------------------------------------------
+# 3. Create a true spatial hexagonal grid
+# ------------------------------------------------------------
+
+# Hexagon cell size in meters
+# 5000 = 5 km
+
+hex_size <- 5000
+
+hex_grid <- st_make_grid(
+  pr_utm,
+  cellsize = hex_size,
+  square = FALSE,
+  what = "polygons"
+) |>
+  st_as_sf()
+
+
+# ------------------------------------------------------------
+# 4. Keep hexagons intersecting Puerto Rico
+# ------------------------------------------------------------
+
+# Keep complete hexagons that intersect the island.
+#
+# We do NOT clip the hexagons to the coastline.
+# This keeps all hexagons geometrically identical and prevents
+# distorted/partial hexagons along the coast.
+#
+# The Puerto Rico coastline is drawn on top of the hexagons
+# later in the plot to clearly define the island boundary.
+
+hex_grid <- hex_grid[
+  st_intersects(
+    hex_grid,
+    pr_utm,
+    sparse = FALSE
+  ) |>
+    apply(1, any),
+]
+
+
+# ------------------------------------------------------------
+# 5. Give each hexagon a unique ID
+# ------------------------------------------------------------
+
+hex_grid$hex_id <- seq_len(
+  nrow(hex_grid)
+)
+
+
+# ------------------------------------------------------------
+# 6. Count occurrence records in each hexagon
+# ------------------------------------------------------------
+
+# Each occurrence point is assigned to the hexagon
+# in which it occurs.
+
+occ_hex <- st_join(
+  occ_utm,
+  hex_grid,
+  join = st_intersects,
+  left = FALSE
+) |>
+  st_drop_geometry() |>
+  count(
+    hex_id,
+    name = "record_count"
+  )
+
+
+# ------------------------------------------------------------
+# 7. Add record counts to the hexagonal grid
+# ------------------------------------------------------------
+
+# Hexagons without occurrence records receive a value of 0.
+
+hex_grid <- hex_grid |>
+  left_join(
+    occ_hex,
+    by = "hex_id"
+  ) |>
+  mutate(
+    record_count = coalesce(
+      record_count,
+      0L
+    )
+  )
+
+# ------------------------------------------------------------
+# 8. Prepare values for plotting
+# ------------------------------------------------------------
+
+hex_grid <- hex_grid |>
+  mutate(
+    record_count_plot = if_else(
+      record_count == 0,
+      NA_real_,
+      as.numeric(record_count)
+    )
+  )
+
+
+# ------------------------------------------------------------
+# 9. Plot spatial sampling effort
+# ------------------------------------------------------------
 
 p_spatial_bias <- ggplot() +
   
-  geom_sf(
-    data = pr_utm,
-    fill = "grey95",
-    color = "grey40",
-    linewidth = 0.3
-  ) +
+  # ----------------------------------------------------------
+# Hexagonal sampling-effort grid
+# ----------------------------------------------------------
+
+geom_sf(
+  data = hex_grid,
+  aes(
+    fill = record_count_plot
+  ),
+  color = NA,
+  alpha = 0.9
+) +
   
-  stat_bin_hex(
-    data = occ_coords,
-    aes(x = x, y = y, fill = after_stat(count)),
-    bins = 40,
-    alpha = 0.9
-  ) +
+  # ----------------------------------------------------------
+# Puerto Rico coastline
+#
+# Hexagons are NOT clipped to the coastline.
+# The boundary is drawn on top of the grid.
+# ----------------------------------------------------------
+
+geom_sf(
+  data = pr_utm,
+  fill = NA,
+  color = "grey40",
+  linewidth = 0.3
+) +
   
-  scale_fill_viridis(
-    option = "C",
-    name = "Record count"
-  ) +
+  # ----------------------------------------------------------
+# Sampling-effort scale
+# ----------------------------------------------------------
+
+scale_fill_viridis_c(
+  option = "C",
+  name = "Occurrence records",
+  na.value = "white"
+) +
   
-  labs(
-    title = "Spatial sampling bias",
-    subtitle = "Density of bee occurrence records in Puerto Rico",
-    caption = "Projected in UTM zone 20N (EPSG:32620)"
-  ) +
+  # ----------------------------------------------------------
+# Spatial coordinates
+# ----------------------------------------------------------
+
+coord_sf(
+  expand = FALSE
+) +
+  
+  # ----------------------------------------------------------
+# Labels
+# ----------------------------------------------------------
+
+labs(
+  title = "Spatial sampling effort",
+  subtitle = "Occurrence-record density in Puerto Rico",
+  caption = paste(
+    "Occurrence-record density used as a proxy for sampling effort.
+    5-km hexagonal grid; UTM zone 20N (EPSG:32620)"
+  )
+) +
   
   theme_minimal() +
+  
   theme(
     panel.grid = element_blank(),
     axis.title = element_blank()
   )
+
+
+# ------------------------------------------------------------
+# 10. Display
+# ------------------------------------------------------------
 
 p_spatial_bias
 #export
@@ -272,67 +435,250 @@ ggsave(
 )
 
 
-# Without "Bees_Of_SJ":
-#######################
+# ------------------------------------------------------------
+# Spatial sampling effort WITHOUT "Bees_Of_SJ"
+# True spatial hexagons
+# Zero-record cells shown in white
+# ------------------------------------------------------------
+
+# ------------------------------------------------------------
+# 1. Remove "Bees_Of_SJ" records
+# ------------------------------------------------------------
+
 occ_with_sf_clean_wbosj <- occ_with_sf_clean |>
   filter(
     databaseSource != "Bees_Of_SJ"
   )
 
-# Reproject to UTM zone 20N (meters)
-occ_utm <- st_transform(occ_with_sf_clean_wbosj, 32620)
-pr_utm  <- st_transform(pr, 32620)
 
-# Extract coordinates in meters
-occ_coords <- occ_utm |>
-  mutate(
-    x = st_coordinates(geometry)[,1],
-    y = st_coordinates(geometry)[,2]
+# ------------------------------------------------------------
+# 2. Project data to UTM zone 20N
+# ------------------------------------------------------------
+
+occ_utm <- st_transform(
+  occ_with_sf_clean_wbosj,
+  32620
+)
+
+pr_utm <- st_transform(
+  pr,
+  32620
+)
+
+
+# ------------------------------------------------------------
+# 3. Keep valid occurrence points
+# ------------------------------------------------------------
+
+occ_utm <- occ_utm |>
+  filter(
+    st_geometry_type(geometry) == "POINT"
+  ) |>
+  filter(
+    !st_is_empty(geometry)
+  ) |>
+  filter(
+    st_is_valid(geometry)
   )
+
+
+# ------------------------------------------------------------
+# 4. Create a true spatial hexagonal grid
+# ------------------------------------------------------------
+
+# Hexagon cell size in meters
+# 5000 = 5 km
+
+hex_size <- 5000
+
+hex_grid_wbosj <- st_make_grid(
+  pr_utm,
+  cellsize = hex_size,
+  square = FALSE,
+  what = "polygons"
+) |>
+  st_as_sf()
+
+
+# ------------------------------------------------------------
+# 5. Keep hexagons intersecting Puerto Rico
+# ------------------------------------------------------------
+
+# Hexagons are NOT clipped to the coastline.
+# This keeps all hexagons geometrically identical.
+#
+# The Puerto Rico coastline is drawn on top of the grid
+# later in the plot.
+
+hex_grid_wbosj <- hex_grid_wbosj[
+  st_intersects(
+    hex_grid_wbosj,
+    pr_utm,
+    sparse = FALSE
+  ) |>
+    apply(1, any),
+]
+
+
+# ------------------------------------------------------------
+# 6. Give each hexagon a unique ID
+# ------------------------------------------------------------
+
+hex_grid_wbosj$hex_id <- seq_len(
+  nrow(hex_grid_wbosj)
+)
+
+
+# ------------------------------------------------------------
+# 7. Count occurrence records in each hexagon
+# ------------------------------------------------------------
+
+occ_hex_wbosj <- st_join(
+  occ_utm,
+  hex_grid_wbosj,
+  join = st_intersects,
+  left = FALSE
+) |>
+  st_drop_geometry() |>
+  count(
+    hex_id,
+    name = "record_count"
+  )
+
+
+# ------------------------------------------------------------
+# 8. Add record counts to the hexagonal grid
+# ------------------------------------------------------------
+
+# Hexagons without records receive 0.
+
+hex_grid_wbosj <- hex_grid_wbosj |>
+  left_join(
+    occ_hex_wbosj,
+    by = "hex_id"
+  ) |>
+  mutate(
+    record_count = coalesce(
+      record_count,
+      0L
+    )
+  )
+
+
+# ------------------------------------------------------------
+# 9. Prepare values for plotting
+# ------------------------------------------------------------
+
+# Zero-record cells are converted to NA for plotting.
+# scale_fill_viridis_c() will display those cells as white.
+
+hex_grid_wbosj <- hex_grid_wbosj |>
+  mutate(
+    record_count_plot = if_else(
+      record_count == 0,
+      NA_real_,
+      as.numeric(record_count)
+    )
+  )
+
+
+# ------------------------------------------------------------
+# 10. Plot spatial sampling effort
+# ------------------------------------------------------------
 
 p_spatial_bias_wbosj <- ggplot() +
   
-  geom_sf(
-    data = pr_utm,
-    fill = "grey95",
-    color = "grey40",
-    linewidth = 0.3
-  ) +
+  # ----------------------------------------------------------
+# Hexagonal sampling-effort grid
+# ----------------------------------------------------------
+
+geom_sf(
+  data = hex_grid_wbosj,
+  aes(
+    fill = record_count_plot
+  ),
+  color = NA,
+  alpha = 0.9
+) +
   
-  stat_bin_hex(
-    data = occ_coords,
-    aes(x = x, y = y, fill = after_stat(count)),
-    bins = 40,
-    alpha = 0.9
-  ) +
+  # ----------------------------------------------------------
+# Puerto Rico coastline
+#
+# Hexagons are NOT clipped to the coastline.
+# The boundary is drawn on top of the grid.
+# ----------------------------------------------------------
+
+geom_sf(
+  data = pr_utm,
+  fill = NA,
+  color = "grey40",
+  linewidth = 0.3
+) +
   
-  scale_fill_viridis(
-    option = "C",
-    name = "Record count"
-  ) +
+  # ----------------------------------------------------------
+# Sampling-effort scale
+# ----------------------------------------------------------
+
+scale_fill_viridis_c(
+  option = "C",
+  name = "Occurrence records",
+  na.value = "white"
+) +
   
-  labs(
-    title = "Spatial sampling bias",
-    subtitle = "Density of bee occurrence records in Puerto Rico
-    (excluding Bees_Of_SJ dataset)",
-    caption = "Projected in UTM zone 20N (EPSG:32620)"
-  ) +
+  # ----------------------------------------------------------
+# Spatial coordinates
+# ----------------------------------------------------------
+
+coord_sf(
+  expand = FALSE
+) +
   
-  theme_minimal() +
+  # ----------------------------------------------------------
+# Labels
+# ----------------------------------------------------------
+
+labs(
+  title = "Spatial sampling effort",
+  subtitle = paste(
+    "Occurrence-record density in Puerto Rico
+    (excluding Bees_Of_SJ dataset)"
+  ),
+  caption = paste(
+    "Occurrence-record density used as a proxy for sampling effort.
+    5-km hexagonal grid; UTM zone 20N (EPSG:32620)"
+  )
+) +
+  
+  # ----------------------------------------------------------
+# Theme
+# ----------------------------------------------------------
+
+theme_minimal() +
+  
   theme(
     panel.grid = element_blank(),
     axis.title = element_blank()
   )
 
+
+# ------------------------------------------------------------
+# 11. Display
+# ------------------------------------------------------------
+
 p_spatial_bias_wbosj
 
-#export
+
+# ------------------------------------------------------------
+# 12. Export
+# ------------------------------------------------------------
+
 ggsave(
   "maps/puerto_rico_spatial_bias_wbosj.pdf",
   plot = p_spatial_bias_wbosj,
   width = 15,
   height = 10,
-  units = "cm"
+  units = "cm",
+  dpi = 300
 )
 
 
