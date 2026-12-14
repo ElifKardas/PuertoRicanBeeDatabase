@@ -6,9 +6,13 @@ This repository contains multiple subfiles:
 01: Cleaning and formatting of each dataset: MEBT, SP, GBIF, MZUPRRP, EM
 
    a. MEBT - Museo de Entomologia y Biodiversidad Tropical
+   
    b. MZUPRRP - Museo de Zoologia de la Universidad de Puerto Rico 
+   
    c. GBIF - Global Biodiversity Information Facility
+   
    d. SP - Sara Prado's Private Collection
+   
    e. EM - Bees of San Juan, study from Emily Morris' team
 
 02: Combining all datasets
