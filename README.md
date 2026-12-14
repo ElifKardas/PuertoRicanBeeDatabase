@@ -4,6 +4,7 @@ Pipeline for curation and geocoding of bee datasets collected in Puerto Rico.
 This repository contains multiple subfiles: 
 
 01: Cleaning and formatting of each dataset: MEBT, SP, GBIF, MZUPRRP, EM
+
    a. MEBT - Museo de Entomologia y Biodiversidad Tropical
    b. MZUPRRP - Museo de Zoologia de la Universidad de Puerto Rico 
    c. GBIF - Global Biodiversity Information Facility
