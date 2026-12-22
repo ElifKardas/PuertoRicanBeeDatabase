@@ -4,7 +4,7 @@
 #   Script 07 - Figures and tables for the datapaper: maps, sampling biases, inventory completeness
 #
 #   Author : Elif Kardas (elif.kardas@umons.ac.be)
-#   Version: 2026-11-26
+#   Version: 2026-12-22
 #
 #   INPUT   output/BEEPR_occurrence_full_<date>.txt   final dataset (script 06), all records
 #
@@ -240,9 +240,33 @@ fig8 <- ggplot() +
        caption = str_wrap(sprintf(
          "Records with coordinate uncertainty <= %s km or not given (%s). Not shown: %s records with uncertainty > %s km and %s without coordinates. Base map: US Census Bureau 2020.",
          MAP_MAX_UNC / 1000, comma(nrow(pts_map)), comma(n_coarse), MAP_MAX_UNC / 1000, comma(N - nrow(pts))), 120)) +
-  theme_map(9)
-save_fig(fig8, "Figure8_records_map_by_source", width = 17, height = 14)
+  theme_map(9) +
+  theme(panel.spacing.x = unit(0.8, "cm"),
+        panel.border = element_rect(fill = NA, colour = "grey70", linewidth = 0.3))
+save_fig(fig8, "Figure8_records_map_by_source", width = 17, height = 11)
 
+
+# ============================================================================================================
+# ADDITIONAL: APPENDIX 1: FIELD SAMPLING SITES (E. Kardas, 2021-2023)
+# ============================================================================================================
+# Sites from the Google My Maps export (KML) or a CSV with columns site, lat, lon
+sites_file <- file.path(base_dir, "Appendix1_sites.kml")      # or "Appendix1_sites.csv"
+sites <- if (grepl("\\.kml$", sites_file)) {
+  st_read(sites_file, quiet = TRUE) %>% st_zm() %>% select(site = Name)
+} else {
+  read.csv(sites_file) %>% st_as_sf(coords = c("lon", "lat"), crs = 4326)
+}
+sites <- st_transform(sites, CRS_PR)
+
+appendix1 <- ggplot() +
+  geom_sf(data = land, fill = "grey95", colour = "grey30", linewidth = 0.3) +
+  geom_sf(data = sites, shape = 21, fill = "#1f4e79", colour = "white", size = 2.6, stroke = 0.5) +
+  coord_sf(crs = 4326, xlim = MAP_XLIM, ylim = MAP_YLIM, expand = FALSE) +
+  labs(title = "Field sampling sites (2021-2023)",
+       caption = paste0(nrow(sites), " sites sampled by E. Kardas. Base map: US Census Bureau 2020.")) +
+  theme_beepr()+
+  theme(panel.grid = element_blank())
+save_fig(appendix1, "Appendix1_field_sampling_sites", width = 17, height = 7)
 
 # ============================================================================================================
 # 4. SAMPLING EFFORT: FIGURE 7 (all) AND APPENDIX 3 (without Bees_Of_SJ)
@@ -259,6 +283,23 @@ effort_all  <- list(points = pts_map_hex)
 effort_all$hex  <- hex_counts(effort_all$points, hex_map)
 effort_nosj <- list(points = filter(pts_map_hex, databaseSource != "Bees_Of_SJ"))
 effort_nosj$hex <- hex_counts(effort_nosj$points, hex_map)
+
+# Densest hexagon without the Bees of San Juan survey: where is it, and what is in it?
+top_hex <- effort_nosj$hex %>% slice_max(n_records, n = 1)
+
+# 1. Location of its centre (decimal degrees)
+top_hex %>% st_centroid() %>% st_transform(4326) %>% st_coordinates()
+
+# 2. The records that fall in it: source, municipality, locality
+in_top <- effort_nosj$points[st_intersects(top_hex, effort_nosj$points)[[1]], ] %>% st_drop_geometry()
+in_top <- as_tibble(in_top)
+in_top %>% count(databaseSource, sort = TRUE)
+in_top %>% count(county, locality, sort = TRUE) %>% print(n = 15)
+
+in_top %>% filter(databaseSource == "iNaturalist_fromGBIF") %>%
+  count(decimalLatitude, decimalLongitude, coordinateUncertaintyInMeters, sort = TRUE) %>%
+  print(n = 10)
+in_top %>% filter(databaseSource == "iNaturalist_fromGBIF") %>% count(recordedBy, sort = TRUE) %>% print(n = 10)
 
 save_fig(plot_hex(effort_all$hex, land, sprintf("Sampling effort (records per %s-km hexagon)", MAP_HEX_SIZE / 1000),
                   effort_caption(effort_all)),
@@ -522,6 +563,21 @@ if (requireNamespace("flextable", quietly = TRUE) && requireNamespace("officer",
     path = file.path(tab_dir, "Table1_taxonomic_coverage.docx"))
 }
 
+# Records per island, assigned from coordinates and municipality
+# (the Darwin Core 'island' field is incomplete)
+islands <- occ %>%
+  mutate(island_xy = case_when(
+    lon < -67.75 & lat < 18.2                                       ~ "Mona",
+    county == "Vieques" | (lon > -65.6 & lon < -65.2 & lat < 18.2)  ~ "Vieques",
+    county == "Culebra" | (lon > -65.4 & lat > 18.25)               ~ "Culebra",
+    lat < 17.91 & lon > -66.6 & lon < -66.45                        ~ "Caja de Muertos",
+    TRUE                                                            ~ "Main island or unknown")) %>%
+  group_by(island_xy) %>%
+  summarise(records = n(), species = n_distinct(na.omit(species)),
+            first = min(year, na.rm = TRUE), last = max(year, na.rm = TRUE),
+            since_2000 = sum(year >= 2000, na.rm = TRUE), .groups = "drop")
+write.csv(islands, file.path(tab_dir, "Records_per_island.csv"), row.names = FALSE)
+print(islands)
 # ============================================================================================================
 # 10. NUMBERS FOR THE TEXT
 # ============================================================================================================
@@ -529,13 +585,16 @@ if (requireNamespace("flextable", quietly = TRUE) && requireNamespace("officer",
 numbers <- tibble(
   item = c("records", "records with coordinates", "records used in hexagon analyses (5 km)", "records with a year",
            "first year", "last year", "families", "genera", "species-level taxa", "map hexagons with records",
+           "maximum records per hexagon", "maximum records per hexagon without Bees of San Juan",
            "Chao2 estimate", "Chao2 95% CI", "sample coverage", "unique localities (environment)",
            "records on the effort maps", "map hexagon size (km)", "analysis hexagon size (km)"),
   value = c(N, nrow(pts), nrow(pts_hex), nrow(dated), min(dated$year), max(dated$year),
             n_distinct(occ$family), n_distinct(occ$genus), n_species, sum(effort_all$hex$n_records > 0),
+            max(effort_all$hex$n_records), max(effort_nosj$hex$n_records),
             round(chao2$Estimator, 1), sprintf("%.1f-%.1f", chao2$`95% Lower`, chao2$`95% Upper`),
             sprintf("%.1f%%", 100 * cov_obs), nrow(localities),
             nrow(pts_map_hex), MAP_HEX_SIZE / 1000, HEX_SIZE / 1000))
+stopifnot(length(numbers$item) == length(numbers$value))  # can't catch a swap, only a missing value
 write.csv(numbers, file.path(tab_dir, "Numbers_for_the_text.csv"), row.names = FALSE)
 print(numbers, n = Inf)
 writeLines(capture.output(sessionInfo()), file.path(tab_dir, paste0("sessionInfo_07_", Sys.Date(), ".txt")))
@@ -560,3 +619,4 @@ writeLines(capture.output(sessionInfo()), file.path(tab_dir, paste0("sessionInfo
 # 15 records on the effort maps              4393      
 # 16 map hexagon size (km)                   2         
 # 17 analysis hexagon size (km)              5     
+
