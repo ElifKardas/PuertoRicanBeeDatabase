@@ -217,6 +217,13 @@ fix <- project & df$collectionCode %in% names(collection_code_fixes)
 df  <- set_field(df, fix, "collectionCode", unname(collection_code_fixes[df$collectionCode]),
                  "collectionCode typo corrected")
 
+# Two specimens borrowed by S. Prado from the Natural History Museum of Los Angeles County
+lacm <- df$occurrenceID %in% c("urn:catalog:SGP:BEEPR:0001", "urn:catalog:SGP:BEEPR:0002")
+df <- set_field(df, lacm, "institutionCode", "LACM", "Specimen held at LACM (borrowed by S. Prado)")
+df <- set_field(df, lacm, "occurrenceRemarks",
+                append_pipe(df$occurrenceRemarks, "Specimen of the Natural History Museum of Los Angeles County, borrowed by S. Prado"),
+                "Origin of the specimen")
+
 # institutionID and collectionID must be identifiers (URL / URN): names written there by the sources
 # ("University of Puerto Rico", "Insect") are removed; the institution and collection stay
 # identified by institutionCode and collectionCode
