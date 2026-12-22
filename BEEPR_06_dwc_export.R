@@ -4,12 +4,13 @@
 #   Script 06 - Final Darwin Core export (run after script 05)
 #
 #   Author : Elif Kardas (elif.kardas@umons.ac.be)
-#   Version: 2026-11-26
+#   Version: 2026-12-22 (licenses authoritative; GRSciColl institutionID / collectionID)
 #
 #   PURPOSE
 #   Prepares the deduplicated dataset for publication:
 #     E1  Controlled vocabularies standardized (sex, lifeStage, occurrenceStatus, language, license)
-#     E2  Dataset-level terms filled for the project records (license, institutionID)
+#     E2  Dataset-level terms of the project records: license (the project table overrides the license
+#         set at formatting), institutionID and collectionID (GRSciColl identifiers), collectionCode fixes
 #     E3  Validation checks (identifiers, required terms, coordinates, dates, vocabularies)
 #     E4  Two exports:
 #           - occurrence file for the IPT / GBIF: PROJECT records only. Records that came from GBIF
@@ -57,8 +58,10 @@ PROJECT_SOURCES <- c("MZUPRRP", "MEBT", "SaraPrado_PC", "Bees_Of_SJ")
 #          most restrictive one of the records (CC BY-NC).
 INCLUDE_GBIF_RECORDS_IN_IPT <- FALSE
 
-# Licenses of the PROJECT records, per source (TO DECIDE with the data holders).
-# A license is required by GBIF; the IPT export is written only when all of them are filled in.
+# Licenses of the PROJECT records, per source (agreed with the data holders, December 2026).
+# This table is authoritative: it OVERRIDES the license written by the formatting scripts (01),
+# e.g. CC BY set for Bees_Of_SJ in script 01-EM. A license is required by GBIF; the IPT export
+# is written only when all of them are filled in.
 # MEBT already states "not-for-profit use only" in accessRights, which corresponds to CC BY-NC.
 CC0      <- "http://creativecommons.org/publicdomain/zero/1.0/legalcode"
 CC_BY    <- "http://creativecommons.org/licenses/by/4.0/legalcode"
@@ -68,16 +71,31 @@ project_licenses <- tribble(
   "MZUPRRP",       CC_BY_NC,
   "MEBT",          CC_BY_NC,
   "SaraPrado_PC",  CC_BY_NC,
-  "Bees_Of_SJ",    NA_character_
+  "Bees_Of_SJ",    CC_BY_NC
 )
 
-# institutionID of the project institutions: an identifier (GRSciColl or ROR URL), not a name.
-# Filled for the records of these institutionCodes; NA = left as it is.
+# institutionID and collectionID of the project institutions: GRSciColl identifiers (URLs), not names.
+# Matched on institutionCode, so the Bees_Of_SJ specimens (institutionCode MZUPRRP) are covered.
+# NA = left as it is. The S. Prado collection (private, no institutionCode) gets none.
+#   MZUPRRP institution : University of Puerto Rico at Rio Piedras (GRSciColl institution code UPRRP)
+#   MZUPRRP collection  : UPRRP Zoological Museum (GRSciColl collection code MZUPRRP)
 institution_ids <- tribble(
   ~institutionCode, ~institutionID,
-  "MZUPRRP",        NA_character_,    # e.g. GRSciColl URL of the museum
+  "MZUPRRP",        "https://scientific-collections.gbif.org/institution/4a6f1f3a-e5da-4cc1-bf9d-a5672f807c20",
   "MEBT",           NA_character_
 )
+
+collection_ids <- tribble(
+  ~institutionCode, ~collectionID,
+  "MZUPRRP",        "https://scientific-collections.gbif.org/collection/dc021441-507a-40b8-a76f-7d3039add5a2",
+  "MEBT",           NA_character_
+)
+
+# collectionCode typos of the project records: wrong value = correct value
+collection_code_fixes <- c("ln" = "In")   # lowercase L instead of "In" (89 MZUPRRP records)
+
+# No placeholder left in the identifiers
+stopifnot(!any(str_detect(c(institution_ids$institutionID, collection_ids$collectionID), "[<>]"), na.rm = TRUE))
 
 PR_BBOX <- list(lat = c(17.6, 18.75), lon = c(-68.1, -65.0))
 
@@ -178,19 +196,34 @@ df <- set_field(df, is_code, "license", unname(lic_map[df$license]), "GBIF licen
 # ============================================================================================================
 
 project <- df$databaseSource %in% PROJECT_SOURCES
-k <- match(df$databaseSource, project_licenses$databaseSource)
-df <- set_field(df, project & is_blank(df$license) & !is.na(project_licenses$license[k]), "license",
-                project_licenses$license[k], "License of the project dataset")
 
+# license: the project table is authoritative (overrides the license set by the formatting scripts)
+k   <- match(df$databaseSource, project_licenses$databaseSource)
+lic <- project_licenses$license[k]
+df  <- set_field(df, project & !is.na(lic) & (is_blank(df$license) | df$license != lic),
+                 "license", lic, "License of the project dataset")
+
+# institutionID and collectionID: GRSciColl identifiers, matched on institutionCode
 k <- match(df$institutionCode, institution_ids$institutionCode)
 df <- set_field(df, project & !is.na(k) & !is.na(institution_ids$institutionID[k]), "institutionID",
-                institution_ids$institutionID[k], "institutionID written as an identifier")
+                institution_ids$institutionID[k], "institutionID written as the GRSciColl identifier")
 
-# institutionID must be an identifier (URL / URN): institution NAMES written there by the sources
-# ("University of Puerto Rico", "Museum of Zoology ...") are removed; the institution stays
-# identified by institutionCode
+k <- match(df$institutionCode, collection_ids$institutionCode)
+df <- set_field(df, project & !is.na(k) & !is.na(collection_ids$collectionID[k]), "collectionID",
+                collection_ids$collectionID[k], "collectionID written as the GRSciColl identifier")
+
+# collectionCode typos (table collection_code_fixes, section 0)
+fix <- project & df$collectionCode %in% names(collection_code_fixes)
+df  <- set_field(df, fix, "collectionCode", unname(collection_code_fixes[df$collectionCode]),
+                 "collectionCode typo corrected")
+
+# institutionID and collectionID must be identifiers (URL / URN): names written there by the sources
+# ("University of Puerto Rico", "Insect") are removed; the institution and collection stay
+# identified by institutionCode and collectionCode
 not_id <- project & !is_blank(df$institutionID) & !str_detect(df$institutionID, "^(https?://|urn:)")
 df <- set_field(df, not_id, "institutionID", NA, "Institution name, not an identifier: removed (institutionCode kept)")
+not_cid <- project & !is_blank(df$collectionID) & !str_detect(df$collectionID, "^(https?://|urn:)")
+df <- set_field(df, not_cid, "collectionID", NA, "Collection name, not an identifier: removed (collectionCode kept)")
 
 
 # ============================================================================================================
@@ -230,6 +263,10 @@ add_check("sex not in the vocabulary", !is.na(df$sex) & !df$sex %in% c("female",
 add_check("license missing", is_blank(df$license) & (project | INCLUDE_GBIF_RECORDS_IN_IPT))
 add_check("license not a Creative Commons URL",
           !is_blank(df$license) & !df$license %in% c(CC0, CC_BY, CC_BY_NC), "warning")
+add_check("project license differs from the project table",
+          project & df$license != project_licenses$license[match(df$databaseSource, project_licenses$databaseSource)])
+add_check("institutionID or collectionID with a placeholder", str_detect(coalesce(df$institutionID, ""), "[<>]") |
+            str_detect(coalesce(df$collectionID, ""), "[<>]"))
 add_check("text 'NA' used as a value", apply(df[, listDC] == "NA", 1, any, na.rm = TRUE), "warning")
 
 print(checks, n = Inf)
