@@ -334,16 +334,22 @@ save_fig(fig5, "Figure5_records_per_year", width = 17, height = 17)
 save_data(count(dated, year, databaseSource), "fig5_records_per_year_source")
 
 season <- two_panels(dated) %>% filter(!is.na(month)) %>% count(panel, family, month) %>%
+  tidyr::complete(panel, family, month = 1:12, fill = list(n = 0)) %>%
   group_by(panel, family) %>% mutate(share = n / sum(n)) %>% ungroup()
 fig6 <- ggplot(season, aes(month, share, colour = family)) +
-  geom_line(linewidth = 0.8) + geom_point(size = 1.4) +
+  geom_line(aes(linetype = family == "Colletidae", linewidth = family == "Colletidae")) +
+  geom_point(size = 1.4) +
+  scale_linetype_manual(values = c(`FALSE` = "solid", `TRUE` = "22"), guide = "none") +
+  scale_linewidth_manual(values = c(`FALSE` = 0.8, `TRUE` = 0.4), guide = "none") +
   facet_wrap(~ panel, ncol = 1) +
   scale_colour_manual(values = pal_family, name = NULL, drop = FALSE) +
   scale_x_continuous(breaks = 1:12, labels = month.abb) +
   scale_y_continuous(labels = label_percent()) +
   labs(x = NULL, y = "Share of the family's records") +
   theme_beepr() +
-  theme(strip.text = element_text(face = "bold", hjust = 0, size = 11))
+  theme(strip.text = element_text(face = "bold", hjust = 0, size = 11))+
+  guides(colour = guide_legend(override.aes = list(linetype = c("solid", "22", "solid", "solid"),
+                                                   linewidth = c(0.8, 0.4, 0.8, 0.8))))
 save_fig(fig6, "Figure6_seasonality_family", width = 17, height = 17)
 save_data(dated %>% filter(!is.na(month)) %>% count(databaseSource, family, month), "fig6_records_per_month_family")
 
@@ -619,4 +625,3 @@ writeLines(capture.output(sessionInfo()), file.path(tab_dir, paste0("sessionInfo
 # 15 records on the effort maps              4393      
 # 16 map hexagon size (km)                   2         
 # 17 analysis hexagon size (km)              5     
-
