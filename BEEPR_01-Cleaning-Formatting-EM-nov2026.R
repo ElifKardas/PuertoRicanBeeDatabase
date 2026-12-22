@@ -53,7 +53,7 @@ RUN_TIME <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
 constants <- list(
   type                 = "PhysicalObject",
   language             = "en",
-  license              = "http://creativecommons.org/licenses/by/4.0/legalcode",   # or CC0 / CC BY-NC
+  license              = "http://creativecommons.org/licenses/by-nc/4.0/legalcode",   # CC BY-NC
   rightsHolder         = "University of Puerto Rico",
   institutionID        = NA_character_,   # "<GRSciColl URL of MZUPRRP>" ?
   institutionCode      = "MZUPRRP",
